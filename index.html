@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>長者動作守護 Demo｜MediaPipe COCO 17 骨架即時偵測</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:"Microsoft JhengHei","PingFang TC",sans-serif;background:#0f1115;color:#f1f3f5;min-height:100vh;padding:18px}
+header{max-width:1280px;margin:0 auto 14px}
+h1{font-size:1.55rem;line-height:1.4}
+.sub{color:#adb5bd;margin-top:6px;font-size:.95rem;line-height:1.6}
+.wrap{max-width:1280px;margin:0 auto;display:grid;grid-template-columns:1.65fr .95fr;gap:16px;align-items:start}
+@media(max-width:900px){.wrap{grid-template-columns:1fr}}
+.card{background:#1a1e26;border:1px solid #2b303c;border-radius:14px;padding:14px}
+.controls{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:12px}
+button{padding:10px 16px;font-size:1rem;font-weight:700;border:0;border-radius:9px;cursor:pointer}
+#startBtn{background:#10b981;color:#fff}#stopBtn{background:#ef4444;color:#fff}
+button:disabled{opacity:.45;cursor:not-allowed}
+.pill{display:flex;align-items:center;gap:7px;background:#242a36;padding:8px 11px;border-radius:9px;font-size:.92rem}
+select,input[type=number]{background:#12151c;color:#fff;border:1px solid #3a4150;border-radius:7px;padding:7px 8px}
+#status{padding:10px 12px;background:#222936;border-left:4px solid #3b82f6;border-radius:8px;font-size:.94rem;line-height:1.6;margin-bottom:12px}
+.stage{position:relative;width:100%;aspect-ratio:16/9;background:#000;border-radius:12px;overflow:hidden}
+video,canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+.stage.skeleton-only video{visibility:hidden}
+.legend{display:flex;gap:18px;flex-wrap:wrap;margin-top:10px;color:#adb5bd;font-size:.88rem}
+.dot{width:11px;height:11px;border-radius:50%;display:inline-block;vertical-align:middle;margin-right:5px}
+h2{font-size:1.08rem;margin:2px 0 10px}
+h3{font-size:.98rem;margin:14px 0 8px;color:#c8d0dc}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.badge{display:inline-block;padding:5px 9px;border-radius:999px;font-size:.85rem;background:#2a3040}
+.badge.ok{background:#123f33;color:#7ef0c6}.badge.warn{background:#463313;color:#ffd166}.badge.danger{background:#4a1b1b;color:#ff9a9a}
+.phone{border:1px solid #333a48;border-radius:20px;padding:12px;background:#0b0d12}
+.phoneHead{text-align:center;color:#9aa3b2;font-size:.85rem;padding-bottom:8px;border-bottom:1px solid #252b37}
+.msg{margin:10px 0;background:#1f2937;border-radius:12px;padding:10px 11px;font-size:.9rem;line-height:1.6}
+.msg b{color:#7ef0c6}.msg .time{color:#9aa3b2;font-size:.8rem}
+.log{max-height:180px;overflow:auto;font-size:.88rem;line-height:1.7;color:#c9d1de}
+table{width:100%;border-collapse:collapse;font-size:.88rem}
+th,td{padding:7px 8px;border-bottom:1px solid #2a3040;text-align:left}
+td.low{color:#9aa3b2}.note{color:#9aa3b2;font-size:.86rem;line-height:1.6;margin-top:10px}
+</style>
+</head>
+<body>
+<header>
+<h1>長者動作守護 Demo｜人體骨架即時偵測（COCO 17 關節點）</h1>
+<p class="sub">使用 Google MediaPipe PoseLandmarker，在本機即時把人體轉成骨架。Demo 通知為模擬，不會真的傳送訊息，也不會儲存原始影像。</p>
+</header>
+
+<div class="wrap">
+<section class="card">
+<div class="controls">
+<button id="startBtn" disabled>開啟相機</button>
+<button id="stopBtn" disabled>關閉相機</button>
+<label class="pill"><input type="checkbox" id="mirrorToggle" checked> 鏡像翻轉</label>
+<label class="pill"><input type="checkbox" id="skeletonOnly"> 只顯示骨架（隱私模式）</label>
+<label class="pill"><input type="checkbox" id="nightMode"> 夜間守護</label>
+</div>
+<div id="status">正在載入 MediaPipe Pose Landmarker 模型，請稍候...</div>
+<div class="stage" id="stage"><video id="webcam" autoplay playsinline muted></video><canvas id="outputCanvas"></canvas></div>
+<div class="legend"><span><i class="dot" style="background:#00f5d4"></i>信心值 ≥ 0.5</span><span><i class="dot" style="background:#8e9299"></i>信心值 &lt; 0.5（灰色顯示）</span><span id="fps">FPS：--</span><span id="poseState">狀態：尚未偵測</span></div>
+
+<h3>照護警示設定</h3>
+<div class="row">
+<label class="pill">跌倒持續 <select id="fallSeconds"><option value="5">5 秒</option><option value="10" selected>10 秒</option><option value="15">15 秒</option></select></label>
+<label class="pill">靜止提醒 <select id="stillSeconds"><option value="30">30 秒</option><option value="60" selected>60 秒</option><option value="120">120 秒</option></select></label>
+<button id="testBtn" style="background:#3b82f6;color:#fff">模擬發送測試訊息</button>
+<button id="clearBtn" style="background:#2b303c;color:#fff">清除紀錄</button>
+</div>
+<div style="margin-top:10px"><span class="badge ok" id="alertBadge">目前正常</span> <span class="badge" id="countBadge">跌倒計時：--</span></div>
+
+<h3>COCO 17 關節點即時信心值</h3>
+<table><thead><tr><th>編號</th><th>名稱</th><th>信心值</th><th>狀態</th></tr></thead><tbody id="kpTable"></tbody></table>
+<p class="note">使用提醒：請用 VS Code Live Server 或 http://localhost 開啟，不要直接用 file:// 雙擊開啟，否則瀏覽器可能擋相機權限。</p>
+</section>
+
+<aside class="card">
+<h2>孩子手機・模擬通知</h2>
+<div class="row" style="margin-bottom:10px">
+<label class="pill">管道 <select id="channel"><option>LINE</option><option>Telegram</option><option>App 推播</option></select></label>
+<span class="badge ok">● 通知管道已連接（Demo）</span>
+</div>
+<div class="phone"><div class="phoneHead">家人守護・訊息</div><div id="phoneMsgs"><p class="note">尚未收到通知。觸發警示或點「模擬發送測試訊息」即可預覽。</p></div></div>
+<h3>事件紀錄</h3><div class="log" id="eventLog">尚無事件。</div>
+<h3>隱私說明</h3><p class="note">骨架抽離：只保留關節座標，不儲存原始影像。<br>邊緣運算：在裝置端處理，不上傳雲端。<br>通知內容只含時間、類型、地點與骨架摘要。</p>
+</aside>
+</div>
+
+<script type="module">
+import { PoseLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
+const video=document.getElementById("webcam"),canvas=document.getElementById("outputCanvas"),ctx=canvas.getContext("2d");
+const startBtn=document.getElementById("startBtn"),stopBtn=document.getElementById("stopBtn"),mirrorToggle=document.getElementById("mirrorToggle");
+const skeletonOnly=document.getElementById("skeletonOnly"),nightMode=document.getElementById("nightMode"),statusEl=document.getElementById("status");
+const stage=document.getElementById("stage"),fpsEl=document.getElementById("fps"),poseEl=document.getElementById("poseState");
+const alertBadge=document.getElementById("alertBadge"),countBadge=document.getElementById("countBadge");
+const phoneMsgs=document.getElementById("phoneMsgs"),eventLog=document.getElementById("eventLog"),kpTable=document.getElementById("kpTable");
+const channel=document.getElementById("channel"),fallSeconds=document.getElementById("fallSeconds"),stillSeconds=document.getElementById("stillSeconds");
+let poseLandmarker=null,webcamRunning=false,lastVideoTime=-1,animationFrameId=null,mediaStream=null;
+let lastFrame=performance.now(),frameCount=0,lastMove=Date.now(),lastHipY=null,fallStart=null,notifiedFall=false,lastStillNotify=0,cooldownUntil=0;
+const COCO=[{id:0,mp:0,name:"鼻子"},{id:1,mp:2,name:"左眼"},{id:2,mp:5,name:"右眼"},{id:3,mp:7,name:"左耳"},{id:4,mp:8,name:"右耳"},{id:5,mp:11,name:"左肩"},{id:6,mp:12,name:"右肩"},{id:7,mp:13,name:"左手肘"},{id:8,mp:14,name:"右手肘"},{id:9,mp:15,name:"左手腕"},{id:10,mp:16,name:"右手腕"},{id:11,mp:23,name:"左髖"},{id:12,mp:24,name:"右髖"},{id:13,mp:25,name:"左膝"},{id:14,mp:26,name:"右膝"},{id:15,mp:27,name:"左腳踝"},{id:16,mp:28,name:"右腳踝"}];
+const SKELETON=[[0,1],[0,2],[1,3],[2,4],[5,6],[5,7],[7,9],[6,8],[8,10],[5,11],[6,12],[11,12],[11,13],[13,15],[12,14],[14,16]];
+const TH=0.5;
+kpTable.innerHTML=COCO.map(k=>`<tr id="row-${k.id}"><td>${k.id}</td><td>${k.name}</td><td id="score-${k.id}">--</td><td id="state-${k.id}">--</td></tr>`).join("");
+function nowStr(){return new Date().toLocaleString("zh-TW",{hour12:false})}
+function addLog(text){ if(eventLog.textContent.includes("尚無事件")) eventLog.innerHTML=""; eventLog.innerHTML=`<div>[${nowStr()}] ${text}</div>`+eventLog.innerHTML; }
+function sendMsg(type,detail){ const el=document.createElement("div"); el.className="msg"; el.innerHTML=`<div class="time">${nowStr()} ・ ${channel.value} ・ Demo 模擬</div><b>${type}</b><br>${detail}`; if(phoneMsgs.querySelector(".note")) phoneMsgs.innerHTML=""; phoneMsgs.prepend(el); addLog(`${type}：${detail}`); }
+function setAlert(text,cls){ alertBadge.textContent=text; alertBadge.className="badge "+cls; }
+async function init(){ try{ const vision=await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"); poseLandmarker=await PoseLandmarker.createFromOptions(vision,{baseOptions:{modelAssetPath:"https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task",delegate:"GPU"},runningMode:"VIDEO",numPoses:1}); statusEl.textContent="模型載入完成！請點擊「開啟相機」開始偵測。"; statusEl.style.borderLeftColor="#10b981"; startBtn.disabled=false; }catch(e){ statusEl.textContent=`模型載入失敗：${e.message}`; statusEl.style.borderLeftColor="#ef4444"; } }
+async function startCamera(){ if(!poseLandmarker) return; try{ statusEl.textContent="正在請求相機權限..."; mediaStream=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:1280},height:{ideal:720},facingMode:"user"},audio:false}); video.srcObject=mediaStream; video.onloadedmetadata=()=>{ video.play(); canvas.width=video.videoWidth; canvas.height=video.videoHeight; webcamRunning=true; startBtn.disabled=true; stopBtn.disabled=false; statusEl.textContent="偵測中：已即時顯示 COCO 17 個關節點與信心值。"; predict(); }; }catch(e){ statusEl.textContent=`無法開啟相機：${e.message}（請確認已允許相機權限，並用 HTTPS 或 localhost 開啟）`; } }
+function stopCamera(){ webcamRunning=false; cancelAnimationFrame(animationFrameId); if(mediaStream) mediaStream.getTracks().forEach(t=>t.stop()); mediaStream=null; video.srcObject=null; ctx.clearRect(0,0,canvas.width,canvas.height); startBtn.disabled=false; stopBtn.disabled=true; statusEl.textContent="相機已關閉。"; }
+function predict(){ if(!webcamRunning) return; const mirrored=mirrorToggle.checked; stage.classList.toggle("skeleton-only",skeletonOnly.checked);
+ frameCount++; const now=performance.now(); if(now-lastFrame>=1000){ fpsEl.textContent=`FPS：${frameCount}`; frameCount=0; lastFrame=now; }
+ if(video.currentTime!==lastVideoTime){ lastVideoTime=video.currentTime; const result=poseLandmarker.detectForVideo(video,performance.now()); ctx.clearRect(0,0,canvas.width,canvas.height);
+  if(result.landmarks?.length){ const raw=result.landmarks[0]; const pts=COCO.map(k=>{ const lm=raw[k.mp]; const rawX=lm.x*canvas.width; return {id:k.id,name:k.name,x:mirrored?canvas.width-rawX:rawX,y:lm.y*canvas.height,score:typeof lm.visibility==="number"?lm.visibility:0}; });
+   pts.forEach(p=>{ const low=p.score<TH; document.getElementById(`score-${p.id}`).textContent=p.score.toFixed(2); document.getElementById(`state-${p.id}`).textContent=low?"低信心":"正常"; document.getElementById(`row-${p.id}`).className=low?"low":""; });
+   ctx.lineWidth=3; for(const [a,b] of SKELETON){ const p1=pts[a],p2=pts[b]; const low=p1.score<TH||p2.score<TH; ctx.beginPath(); ctx.moveTo(p1.x,p1.y); ctx.lineTo(p2.x,p2.y); ctx.strokeStyle=low?"rgba(142,146,153,.65)":"rgba(0,245,212,.85)"; ctx.stroke(); }
+   ctx.font="bold 13px 'Microsoft JhengHei',sans-serif"; ctx.textBaseline="middle"; for(const pt of pts){ const low=pt.score<TH; ctx.beginPath(); ctx.arc(pt.x,pt.y,6,0,Math.PI*2); ctx.fillStyle=low?"#8e9299":"#00f5d4"; ctx.fill(); ctx.lineWidth=1.5; ctx.strokeStyle="#121417"; ctx.stroke(); const label=`${pt.id}. ${pt.name} (${pt.score.toFixed(2)})`; const tx=pt.x+10,tw=ctx.measureText(label).width; ctx.fillStyle="rgba(18,20,23,.72)"; ctx.fillRect(tx-3,pt.y-9,tw+6,18); ctx.fillStyle=low?"#9ca3af":"#ffffff"; ctx.fillText(label,tx,pt.y); }
+   // 簡化 Demo 判斷：軀幹水平 + 髖部下降 + 持續
+   const shoulderY=(pts[5].y+pts[6].y)/2, hipY=(pts[11].y+pts[12].y)/2, hipX=(pts[11].x+pts[12].x)/2, shoulderX=(pts[5].x+pts[6].x)/2;
+   const torsoHorizontal=Math.abs(hipY-shoulderY) < Math.abs(hipX-shoulderX)*0.55;
+   const hipDrop=lastHipY!==null && (hipY-lastHipY)>18;
+   if(torsoHorizontal && hipDrop){ if(!fallStart) fallStart=Date.now(); const elapsed=(Date.now()-fallStart)/1000; countBadge.textContent=`跌倒計時：${elapsed.toFixed(1)} / ${fallSeconds.value} 秒`; if(elapsed>=Number(fallSeconds.value) && !notifiedFall && Date.now()>cooldownUntil){ notifiedFall=true; cooldownUntil=Date.now()+60000; setAlert("疑似跌倒・已發送模擬通知","danger"); sendMsg("⚠️ 疑似跌倒警示","時間："+nowStr()+"<br>地點：客廳<br>狀態：軀幹接近水平、髖部下降且持續未起身（Demo 判斷）"); } else if(elapsed<Number(fallSeconds.value)){ setAlert("疑似跌倒・觀察中","warn"); } }
+   else { fallStart=null; notifiedFall=false; countBadge.textContent="跌倒計時：--"; if(Date.now()-lastMove > Number(stillSeconds.value)*1000){ if(Date.now()-lastStillNotify>60000){ lastStillNotify=Date.now(); setAlert("長時間靜止提醒","warn"); sendMsg("🕒 長時間靜止提醒",`已超過 ${stillSeconds.value} 秒未明顯移動，請關心一下。`); } } else if(nightMode.checked && hipY < shoulderY-20){ setAlert("夜間起身提醒","warn"); } else setAlert("目前正常","ok"); }
+   if(lastHipY===null || Math.abs(hipY-lastHipY)>4) lastMove=Date.now(); lastHipY=hipY; poseEl.textContent="狀態：已偵測到人體";
+  } else { poseEl.textContent="狀態：未偵測到人體"; }
+ }
+ video.style.transform=mirrored?"scaleX(-1)":"scaleX(1)"; animationFrameId=requestAnimationFrame(predict);
+}
+startBtn.addEventListener("click",startCamera); stopBtn.addEventListener("click",stopCamera);
+document.getElementById("testBtn").addEventListener("click",()=>sendMsg("✅ 測試訊息","這是一則測試通知，代表通知管道正常。地點：客廳，時間："+nowStr()));
+document.getElementById("clearBtn").addEventListener("click",()=>{ phoneMsgs.innerHTML='<p class="note">尚未收到通知。</p>'; eventLog.innerHTML="尚無事件。"; });
+init();
+</script>
+</body>
+</html>
