@@ -18,7 +18,7 @@ button{padding:10px 16px;font-size:1rem;font-weight:700;border:0;border-radius:9
 #startBtn{background:#10b981;color:#fff}#stopBtn{background:#ef4444;color:#fff}
 button:disabled{opacity:.45;cursor:not-allowed}
 .pill{display:flex;align-items:center;gap:7px;background:#242a36;padding:8px 11px;border-radius:9px;font-size:.92rem}
-select,input[type=number]{background:#12151c;color:#fff;border:1px solid #3a4150;border-radius:7px;padding:7px 8px}
+select,input[type=number],input[type=password],input[type=text]{background:#12151c;color:#fff;border:1px solid #3a4150;border-radius:7px;padding:7px 8px}
 #status{padding:10px 12px;background:#222936;border-left:4px solid #3b82f6;border-radius:8px;font-size:.94rem;line-height:1.6;margin-bottom:12px}
 .stage{position:relative;width:100%;aspect-ratio:16/9;background:#000;border-radius:12px;overflow:hidden}
 video,canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
@@ -80,6 +80,19 @@ td.low{color:#9aa3b2}.note{color:#9aa3b2;font-size:.86rem;line-height:1.6;margin
 <span class="badge ok">● 通知管道已連接（Demo）</span>
 </div>
 <div class="phone"><div class="phoneHead">家人守護・訊息</div><div id="phoneMsgs"><p class="note">尚未收到通知。觸發警示或點「模擬發送測試訊息」即可預覽。</p></div></div>
+
+<h3>OpenRouter API 設定</h3>
+<div class="row">
+<label class="pill" style="flex:1;min-width:260px">API Key <input type="password" id="apiKey" placeholder="sk-or-v1-..." style="flex:1" autocomplete="off"></label>
+</div>
+<div class="row" style="margin-top:8px">
+<label class="pill" style="flex:1;min-width:220px">模型 <input type="text" id="apiModel" value="openai/gpt-4o-mini" style="flex:1"></label>
+<button id="saveKeyBtn" style="background:#10b981;color:#fff">儲存 Key</button>
+<button id="clearKeyBtn" style="background:#2b303c;color:#fff">清除</button>
+<button id="aiBtn" style="background:#7c3aed;color:#fff">用 AI 分析骨架狀態</button>
+</div>
+<p class="note" id="apiStatus">Key 只會存在你自己的瀏覽器 localStorage，不會上傳到 GitHub。請勿把 Key 寫進程式碼公開。</p>
+<div class="msg" id="aiResult" style="display:none"></div>
 <h3>事件紀錄</h3><div class="log" id="eventLog">尚無事件。</div>
 <h3>隱私說明</h3><p class="note">骨架抽離：只保留關節座標，不儲存原始影像。<br>邊緣運算：在裝置端處理，不上傳雲端。<br>通知內容只含時間、類型、地點與骨架摘要。</p>
 </aside>
@@ -95,7 +108,7 @@ const alertBadge=document.getElementById("alertBadge"),countBadge=document.getEl
 const phoneMsgs=document.getElementById("phoneMsgs"),eventLog=document.getElementById("eventLog"),kpTable=document.getElementById("kpTable");
 const channel=document.getElementById("channel"),fallSeconds=document.getElementById("fallSeconds"),stillSeconds=document.getElementById("stillSeconds");
 let poseLandmarker=null,webcamRunning=false,lastVideoTime=-1,animationFrameId=null,mediaStream=null;
-let lastFrame=performance.now(),frameCount=0,lastMove=Date.now(),lastHipY=null,fallStart=null,notifiedFall=false,lastStillNotify=0,cooldownUntil=0;
+let latestPts=null; let lastFrame=performance.now(),frameCount=0,lastMove=Date.now(),lastHipY=null,fallStart=null,notifiedFall=false,lastStillNotify=0,cooldownUntil=0;
 const COCO=[{id:0,mp:0,name:"鼻子"},{id:1,mp:2,name:"左眼"},{id:2,mp:5,name:"右眼"},{id:3,mp:7,name:"左耳"},{id:4,mp:8,name:"右耳"},{id:5,mp:11,name:"左肩"},{id:6,mp:12,name:"右肩"},{id:7,mp:13,name:"左手肘"},{id:8,mp:14,name:"右手肘"},{id:9,mp:15,name:"左手腕"},{id:10,mp:16,name:"右手腕"},{id:11,mp:23,name:"左髖"},{id:12,mp:24,name:"右髖"},{id:13,mp:25,name:"左膝"},{id:14,mp:26,name:"右膝"},{id:15,mp:27,name:"左腳踝"},{id:16,mp:28,name:"右腳踝"}];
 const SKELETON=[[0,1],[0,2],[1,3],[2,4],[5,6],[5,7],[7,9],[6,8],[8,10],[5,11],[6,12],[11,12],[11,13],[13,15],[12,14],[14,16]];
 const TH=0.5;
@@ -111,7 +124,7 @@ function predict(){ if(!webcamRunning) return; const mirrored=mirrorToggle.check
  frameCount++; const now=performance.now(); if(now-lastFrame>=1000){ fpsEl.textContent=`FPS：${frameCount}`; frameCount=0; lastFrame=now; }
  if(video.currentTime!==lastVideoTime){ lastVideoTime=video.currentTime; const result=poseLandmarker.detectForVideo(video,performance.now()); ctx.clearRect(0,0,canvas.width,canvas.height);
   if(result.landmarks?.length){ const raw=result.landmarks[0]; const pts=COCO.map(k=>{ const lm=raw[k.mp]; const rawX=lm.x*canvas.width; return {id:k.id,name:k.name,x:mirrored?canvas.width-rawX:rawX,y:lm.y*canvas.height,score:typeof lm.visibility==="number"?lm.visibility:0}; });
-   pts.forEach(p=>{ const low=p.score<TH; document.getElementById(`score-${p.id}`).textContent=p.score.toFixed(2); document.getElementById(`state-${p.id}`).textContent=low?"低信心":"正常"; document.getElementById(`row-${p.id}`).className=low?"low":""; });
+   latestPts=pts; pts.forEach(p=>{ const low=p.score<TH; document.getElementById(`score-${p.id}`).textContent=p.score.toFixed(2); document.getElementById(`state-${p.id}`).textContent=low?"低信心":"正常"; document.getElementById(`row-${p.id}`).className=low?"low":""; });
    ctx.lineWidth=3; for(const [a,b] of SKELETON){ const p1=pts[a],p2=pts[b]; const low=p1.score<TH||p2.score<TH; ctx.beginPath(); ctx.moveTo(p1.x,p1.y); ctx.lineTo(p2.x,p2.y); ctx.strokeStyle=low?"rgba(142,146,153,.65)":"rgba(0,245,212,.85)"; ctx.stroke(); }
    ctx.font="bold 13px 'Microsoft JhengHei',sans-serif"; ctx.textBaseline="middle"; for(const pt of pts){ const low=pt.score<TH; ctx.beginPath(); ctx.arc(pt.x,pt.y,6,0,Math.PI*2); ctx.fillStyle=low?"#8e9299":"#00f5d4"; ctx.fill(); ctx.lineWidth=1.5; ctx.strokeStyle="#121417"; ctx.stroke(); const label=`${pt.id}. ${pt.name} (${pt.score.toFixed(2)})`; const tx=pt.x+10,tw=ctx.measureText(label).width; ctx.fillStyle="rgba(18,20,23,.72)"; ctx.fillRect(tx-3,pt.y-9,tw+6,18); ctx.fillStyle=low?"#9ca3af":"#ffffff"; ctx.fillText(label,tx,pt.y); }
    // 簡化 Demo 判斷：軀幹水平 + 髖部下降 + 持續
@@ -128,6 +141,28 @@ function predict(){ if(!webcamRunning) return; const mirrored=mirrorToggle.check
 startBtn.addEventListener("click",startCamera); stopBtn.addEventListener("click",stopCamera);
 document.getElementById("testBtn").addEventListener("click",()=>sendMsg("✅ 測試訊息","這是一則測試通知，代表通知管道正常。地點：客廳，時間："+nowStr()));
 document.getElementById("clearBtn").addEventListener("click",()=>{ phoneMsgs.innerHTML='<p class="note">尚未收到通知。</p>'; eventLog.innerHTML="尚無事件。"; });
+
+// --- OpenRouter API ---
+const apiKeyEl=document.getElementById("apiKey"),apiModelEl=document.getElementById("apiModel"),apiStatus=document.getElementById("apiStatus"),aiResult=document.getElementById("aiResult");
+apiKeyEl.value=localStorage.getItem("OPENROUTER_API_KEY")||"";
+if(apiKeyEl.value) apiStatus.textContent="已載入本機儲存的 Key（只存在你的瀏覽器）。";
+document.getElementById("saveKeyBtn").addEventListener("click",()=>{ const v=apiKeyEl.value.trim(); if(!v){apiStatus.textContent="請先貼上 API Key。";return;} localStorage.setItem("OPENROUTER_API_KEY",v); apiStatus.textContent="Key 已儲存到本機瀏覽器。"; });
+document.getElementById("clearKeyBtn").addEventListener("click",()=>{ localStorage.removeItem("OPENROUTER_API_KEY"); apiKeyEl.value=""; apiStatus.textContent="Key 已清除。"; });
+document.getElementById("aiBtn").addEventListener("click",async()=>{
+  const key=apiKeyEl.value.trim()||localStorage.getItem("OPENROUTER_API_KEY");
+  if(!key){apiStatus.textContent="請先貼上並儲存 OpenRouter API Key。";return;}
+  if(!latestPts){apiStatus.textContent="尚未偵測到人體，請先開啟相機。";return;}
+  aiResult.style.display="block"; aiResult.textContent="AI 分析中...";
+  const summary=latestPts.map(p=>`${p.id}.${p.name} 信心值${p.score.toFixed(2)}`).join("、");
+  try{
+    const res=await fetch("https://openrouter.ai/api/v1/chat/completions",{method:"POST",headers:{"Authorization":`Bearer ${key}`,"Content-Type":"application/json","HTTP-Referer":location.href,"X-Title":"COCO17 Demo"},body:JSON.stringify({model:apiModelEl.value.trim()||"openai/gpt-4o-mini",messages:[{role:"system",content:"你是長者照護骨架分析助手，用繁體中文簡短回答，不要做醫療診斷。"},{role:"user",content:`目前 COCO 17 點信心值：${summary}。警示狀態：${alertBadge.textContent}。請用 3 句話說明姿勢是否穩定、哪些點不可靠、照護者要注意什麼。`}]})});
+    const data=await res.json();
+    if(!res.ok) throw new Error(data?.error?.message||res.status);
+    aiResult.innerHTML="<b>AI 分析</b><br>"+(data.choices?.[0]?.message?.content||"無回覆").replace(/\n/g,"<br>");
+    addLog("AI 分析完成");
+  }catch(e){ aiResult.textContent="AI 分析失敗："+e.message; }
+});
+
 init();
 </script>
 </body>
